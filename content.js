@@ -3,8 +3,35 @@
 (function() {
   'use strict';
 
-  const processedTweets = new WeakSet();
   let dislikedUsers = new Set();
+
+  // ============================================
+  // X DOM LOOKUPS
+  // ============================================
+  // X is replacing its web app. The legacy app marks everything with
+  // data-testid; the new app has none, so each lookup tries both.
+
+  function getTweets() {
+    // Legacy X web app: article[data-testid="tweet"]. New X web app: bare <article>.
+    return document.querySelectorAll('article');
+  }
+
+  function getActionBar(tweet) {
+    return tweet.querySelector('[role="group"]');
+  }
+
+  function getMenuButton(tweet) {
+    // Legacy X web app
+    const caret = tweet.querySelector('[data-testid="caret"]');
+    if (caret) return caret;
+
+    // New X web app: the "..." button is the menu trigger outside the action bar
+    // (repost and share are menu triggers too, but sit inside it)
+    for (const btn of tweet.querySelectorAll('button[data-slot="xds-menu-trigger"]')) {
+      if (!btn.closest('[role="group"]')) return btn;
+    }
+    return tweet.querySelector('button[aria-label="More"]');
+  }
 
   // Default config
   let config = {
@@ -333,7 +360,7 @@
   }
 
   function applyDislikeStyles() {
-    document.querySelectorAll('article[data-testid="tweet"]').forEach(tweet => {
+    getTweets().forEach(tweet => {
       const username = getUsername(tweet);
       const isUserDisliked = isDisliked(username);
 
@@ -355,7 +382,7 @@
   const processedAds = new WeakSet();
 
   function processAds() {
-    document.querySelectorAll('article[data-testid="tweet"]').forEach(tweet => {
+    getTweets().forEach(tweet => {
       if (processedAds.has(tweet)) return;
 
       // Look for "Ad" label in the tweet
@@ -452,17 +479,37 @@
     return null;
   }
 
+  async function openMenu(trigger) {
+    trigger.click();
+    await sleep(300);
+
+    // New X web app: the trigger exposes aria-expanded. If a plain click did not
+    // open the menu, it is listening for pointer/mouse down instead.
+    if (trigger.getAttribute('aria-expanded') === 'false') {
+      const opts = { bubbles: true, cancelable: true, view: window, button: 0 };
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerType: 'mouse' }));
+      trigger.dispatchEvent(new MouseEvent('mousedown', opts));
+      trigger.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerType: 'mouse' }));
+      trigger.dispatchEvent(new MouseEvent('mouseup', opts));
+      await sleep(300);
+    }
+  }
+
+  function closeMenu() {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    document.body.click();
+  }
+
   async function reportTweet(tweet) {
     if (!config.reportEnabled) return;
 
-    const caret = tweet.querySelector('[data-testid="caret"]');
+    const caret = getMenuButton(tweet);
     if (!caret) return;
 
-    caret.click();
-    await sleep(300);
+    await openMenu(caret);
 
     const report = findByText('report');
-    if (!report) { document.body.click(); return; }
+    if (!report) { closeMenu(); return; }
 
     report.click();
     await sleep(500);
@@ -497,11 +544,12 @@
   // ============================================
 
   function addButton(tweet) {
-    if (processedTweets.has(tweet)) return;
-    processedTweets.add(tweet);
-
-    const actionBar = tweet.querySelector('[role="group"]');
+    const actionBar = getActionBar(tweet);
     if (!actionBar) return;
+
+    // Checked on the DOM rather than remembered, so the buttons come back
+    // if X re-renders the action bar and drops them
+    if (actionBar.querySelector('.be-btn-wrap')) return;
 
     const username = getUsername(tweet);
 
@@ -584,7 +632,7 @@
   }
 
   function processTweets() {
-    document.querySelectorAll('article[data-testid="tweet"]').forEach(addButton);
+    getTweets().forEach(addButton);
   }
 
   // ============================================
